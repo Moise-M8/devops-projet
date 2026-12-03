@@ -100,3 +100,7 @@ test('DELETE /tasks/:id renvoie 404 si la tâche n\'existe pas', async () => {
   const res = await fetch(`${baseUrl}/tasks/42`, { method: 'DELETE' });
   assert.strictEqual(res.status, 404);
 });
+
+test('M2 - échec volontaire pour vérifier la protection de main', () => {
+  throw new Error('Échec volontaire M2');
+});
