@@ -9,17 +9,36 @@ on:
 jobs:
   ci:
     runs-on: ubuntu-latest
+
+    strategy:
+      matrix:
+        node-version: [22, 24]
+
     steps:
       - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+
+      - name: Installer Node.js ${{ matrix.node-version }}
+        uses: actions/setup-node@v5
         with:
-          node-version: 24
+          node-version: ${{ matrix.node-version }}
           cache: npm
-      - run: npm ci
-      - run: npm run lint
-      - run: npm test
-      - run: zip -r app.zip src package.json package-lock.json
-      - uses: actions/upload-artifact@v4
+
+      - name: Installer les dépendances
+        run: npm ci
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Tests automatisés
+        run: npm test
+
+      - name: Construire l'artefact
+        if: matrix.node-version == 24
+        run: zip -r app.zip src package.json package-lock.json
+
+      - name: Publier l'artefact
+        if: matrix.node-version == 24
+        uses: actions/upload-artifact@v4
         with:
           name: app
           path: app.zip
