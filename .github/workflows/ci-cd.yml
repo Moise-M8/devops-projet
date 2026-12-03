@@ -29,8 +29,9 @@ jobs:
       - name: Lint
         run: npm run lint
 
-      - name: Tests automatisés
-        run: npm test
+      # M4 : échoue sous 80 % de couverture
+      - name: Tests avec seuil de couverture
+        run: npm run test:coverage
 
       - name: Construire l'artefact
         if: matrix.node-version == 24
