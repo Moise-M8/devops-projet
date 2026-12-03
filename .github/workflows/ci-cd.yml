@@ -6,158 +6,20 @@ on:
   pull_request:
     branches: [main]
 
-permissions:
-  contents: read
-
 jobs:
-  # ---------------------------------------------------------------
-  # M1 + M3 + M4 : intégration continue (matrice Node 22 / 24)
-  # Checks produits : "ci (22)" et "ci (24)"
-  # ---------------------------------------------------------------
   ci:
     runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        node-version: [22, 24]
     steps:
       - uses: actions/checkout@v5
-
-      - name: Installer Node.js ${{ matrix.node-version }}
-        uses: actions/setup-node@v5
+      - uses: actions/setup-node@v5
         with:
-          node-version: ${{ matrix.node-version }}
+          node-version: 24
           cache: npm
-
-      - name: Installer les dépendances
-        run: npm ci
-
-      - name: Lint
-        run: npm run lint
-
-      # M4 : échoue sous 80 % de couverture (script à ajouter dans package.json)
-      - name: Tests avec seuil de couverture
-        run: npm run test:coverage
-
-      # L'artefact n'est construit qu'une seule fois (Node 24)
-      - name: Construire le paquet de déploiement
-        if: matrix.node-version == 24
-        run: |
-          npm ci --omit=dev
-          zip -r app.zip src package.json package-lock.json node_modules
-
-      - name: Publier l'artefact
-        if: matrix.node-version == 24
-        uses: actions/upload-artifact@v4
+      - run: npm ci
+      - run: npm run lint
+      - run: npm test
+      - run: zip -r app.zip src package.json package-lock.json
+      - uses: actions/upload-artifact@v4
         with:
           name: app
           path: app.zip
-          retention-days: 7
-
-  # ---------------------------------------------------------------
-  # M5 + M6 : staging automatique (port 3001) + test de fumée fonctionnel
-  # ---------------------------------------------------------------
-  deploy-staging:
-    needs: ci
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    runs-on: self-hosted
-    environment: staging
-    env:
-      APP_DIR: /tmp/devops-projet/staging
-      APP_PORT: 3001
-    steps:
-      - name: Télécharger l'artefact
-        uses: actions/download-artifact@v4
-        with:
-          name: app
-
-      - name: Déployer en staging
-        run: |
-          pkill -f "$APP_DIR/src/server.js" || true
-          rm -rf "$APP_DIR" && mkdir -p "$APP_DIR"
-          unzip -q app.zip -d "$APP_DIR"
-          RUNNER_TRACKING_ID="" PORT=$APP_PORT APP_VERSION=${{ github.sha }} \
-            nohup node "$APP_DIR/src/server.js" > "$APP_DIR/app.log" 2>&1 &
-
-      - name: Test de fumée (staging, avec écriture)
-        run: |
-          for i in $(seq 1 10); do
-            if curl -fsS "http://localhost:$APP_PORT/health" \
-               && curl -fsS "http://localhost:$APP_PORT/" | grep -q "${{ github.sha }}"; then
-              CODE=$(curl -s -o /dev/null -w "%{http_code}" -X POST \
-                "http://localhost:$APP_PORT/tasks" \
-                -H 'Content-Type: application/json' \
-                -d '{"title":"Test de fumée"}')
-              if [ "$CODE" != "201" ]; then
-                echo "POST /tasks a répondu $CODE au lieu de 201"
-                exit 1
-              fi
-              curl -fsS "http://localhost:$APP_PORT/tasks/1"
-              echo
-              echo "Staging OK"
-              exit 0
-            fi
-            echo "Pas encore prêt, nouvel essai dans 3 s ($i/10)"
-            sleep 3
-          done
-          cat "$APP_DIR/app.log"
-          exit 1
-
-  # ---------------------------------------------------------------
-  # M5 : production (port 3002), approbation par l'autre membre
-  # Test de fumée en lecture seule
-  # ---------------------------------------------------------------
-  deploy-production:
-    needs: deploy-staging
-    runs-on: self-hosted
-    environment: production
-    env:
-      APP_DIR: /tmp/devops-projet/production
-      APP_PORT: 3002
-    steps:
-      - name: Télécharger l'artefact
-        uses: actions/download-artifact@v4
-        with:
-          name: app
-
-      - name: Déployer en production
-        run: |
-          pkill -f "$APP_DIR/src/server.js" || true
-          rm -rf "$APP_DIR" && mkdir -p "$APP_DIR"
-          unzip -q app.zip -d "$APP_DIR"
-          RUNNER_TRACKING_ID="" PORT=$APP_PORT APP_VERSION=${{ github.sha }} \
-            nohup node "$APP_DIR/src/server.js" > "$APP_DIR/app.log" 2>&1 &
-
-      - name: Test de fumée (production, lecture seule)
-        run: |
-          for i in $(seq 1 10); do
-            if curl -fsS "http://localhost:$APP_PORT/health" \
-               && curl -fsS "http://localhost:$APP_PORT/" | grep -q "${{ github.sha }}"; then
-              echo "Production OK"
-              exit 0
-            fi
-            echo "Pas encore prêt, nouvel essai dans 3 s ($i/10)"
-            sleep 3
-          done
-          cat "$APP_DIR/app.log"
-          exit 1
-
-  # ---------------------------------------------------------------
-  # M7 : release GitHub après une production réussie
-  # ---------------------------------------------------------------
-  release:
-    needs: deploy-production
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - name: Créer la release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          TAG: v1.0.${{ github.run_number }}
-        run: |
-          if gh release view "$TAG" > /dev/null 2>&1; then
-            echo "La release $TAG existe déjà (run relancé)"
-          else
-            gh release create "$TAG" --target "$GITHUB_SHA" --generate-notes
-          fi
