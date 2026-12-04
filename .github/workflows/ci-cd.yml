@@ -20,7 +20,7 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run lint
-      - run: npm test
+      - run: npm run test:coverage
       - if: matrix.node-version == 24
         run: zip -r app.zip src package.json package-lock.json node_modules
       - if: matrix.node-version == 24
