@@ -9,37 +9,81 @@ on:
 jobs:
   ci:
     runs-on: ubuntu-latest
-
     strategy:
       matrix:
         node-version: [22, 24]
-
     steps:
       - uses: actions/checkout@v5
-
-      - name: Installer Node.js ${{ matrix.node-version }}
-        uses: actions/setup-node@v5
+      - uses: actions/setup-node@v5
         with:
           node-version: ${{ matrix.node-version }}
           cache: npm
-
-      - name: Installer les dépendances
-        run: npm ci
-
-      - name: Lint
-        run: npm run lint
-
-      # M4 : échoue sous 80 % de couverture
-      - name: Tests avec seuil de couverture
-        run: npm run test:coverage
-
-      - name: Construire l'artefact
-        if: matrix.node-version == 24
-        run: zip -r app.zip src package.json package-lock.json
-
-      - name: Publier l'artefact
-        if: matrix.node-version == 24
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run test:coverage
+      - if: matrix.node-version == 24
+        run: zip -r app.zip src package.json package-lock.json node_modules
+      - if: matrix.node-version == 24
         uses: actions/upload-artifact@v4
         with:
           name: app
           path: app.zip
+
+  deploy-staging:
+    needs: ci
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    runs-on: self-hosted
+    environment: staging
+    env:
+      APP_DIR: /tmp/devops-projet/staging
+      APP_PORT: 3001
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: app
+      - name: Déployer en staging
+        run: |
+          pkill -f "$APP_DIR/src/server.js" || true
+          rm -rf "$APP_DIR" && mkdir -p "$APP_DIR"
+          unzip -q app.zip -d "$APP_DIR"
+          RUNNER_TRACKING_ID="" PORT=$APP_PORT APP_VERSION=${{ github.sha }} \
+            nohup node "$APP_DIR/src/server.js" > "$APP_DIR/app.log" 2>&1 &
+      - name: Test de fumée staging
+        run: |
+          for i in $(seq 1 10); do
+            if curl -fsS "http://localhost:$APP_PORT/health" > /dev/null && curl -fsS "http://localhost:$APP_PORT/" | grep -q "${{ github.sha }}"; then
+              exit 0
+            fi
+            sleep 2
+          done
+          cat "$APP_DIR/app.log"
+          exit 1
+
+  deploy-production:
+    needs: deploy-staging
+    runs-on: self-hosted
+    environment: production
+    env:
+      APP_DIR: /tmp/devops-projet/production
+      APP_PORT: 3002
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: app
+      - name: Déployer en production
+        run: |
+          pkill -f "$APP_DIR/src/server.js" || true
+          rm -rf "$APP_DIR" && mkdir -p "$APP_DIR"
+          unzip -q app.zip -d "$APP_DIR"
+          RUNNER_TRACKING_ID="" PORT=$APP_PORT APP_VERSION=${{ github.sha }} \
+            nohup node "$APP_DIR/src/server.js" > "$APP_DIR/app.log" 2>&1 &
+      - name: Test de fumée production
+        run: |
+          for i in $(seq 1 10); do
+            if curl -fsS "http://localhost:$APP_PORT/health" > /dev/null && curl -fsS "http://localhost:$APP_PORT/" | grep -q "${{ github.sha }}"; then
+              exit 0
+            fi
+            sleep 2
+          done
+          cat "$APP_DIR/app.log"
+          exit 1

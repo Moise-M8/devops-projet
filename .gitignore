@@ -1,3 +1,6 @@
 node_modules/
 app.zip
 .env
+
+# Runner GitHub Actions auto-heberge
+/actions-runner/
